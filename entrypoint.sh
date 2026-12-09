@@ -51,10 +51,20 @@ echo "Inner rootless Docker daemon is ready."
 # directory on the HOST ROOT filesystem, the cap quietly disappears, and the
 # sandbox can fill the disk production shares. Same size as the host disk means
 # exactly that, so say so loudly rather than discovering it at 95% full.
-home_fs_gb=$(df -BG --output=size /home/coder 2>/dev/null | tail -1 | tr -dc '0-9' || echo 0)
-if [ "${home_fs_gb:-0}" -gt 60 ]; then
-  echo "WARNING: /home/coder sits on a ${home_fs_gb}G filesystem — the disk cap is NOT in effect." >&2
-  echo "WARNING: /srv/coder-home is probably not mounted on the host; see setup-coder-home.sh." >&2
+#
+# CODER_HOME_DISK_CHECK=off skips it, and only compose.arm64.yaml sets it: on a
+# laptop the volume lives inside the Docker runtime's VM disk, which is large
+# and has no cap to lose, so the warning would be a false alarm on every start.
+# The VPS compose file never sets it, and anything but the exact value "off"
+# keeps the check, so a typo cannot quietly switch it off there.
+if [ "${CODER_HOME_DISK_CHECK:-on}" = "off" ]; then
+  echo "Disk cap check skipped (CODER_HOME_DISK_CHECK=off — laptop setup, no cap expected)."
+else
+  home_fs_gb=$(df -BG --output=size /home/coder 2>/dev/null | tail -1 | tr -dc '0-9' || echo 0)
+  if [ "${home_fs_gb:-0}" -gt 60 ]; then
+    echo "WARNING: /home/coder sits on a ${home_fs_gb}G filesystem — the disk cap is NOT in effect." >&2
+    echo "WARNING: /srv/coder-home is probably not mounted on the host; see setup-coder-home.sh." >&2
+  fi
 fi
 
 # Refresh the environment CLAUDE.md so the Claude Code extension always sees the
@@ -65,7 +75,7 @@ cp -f /opt/meizuno/CLAUDE.md "${HOME:-/home/coder}/CLAUDE.md" 2>/dev/null || tru
 
 # Hand off to code-server's normal entrypoint (fixuid + code-server), bound
 # to all interfaces of the container; publishing to the host is restricted
-# to 127.0.0.1 in docker-compose.yml. Built-in auth is disabled — access
+# to 127.0.0.1 in the compose files. Built-in auth is disabled — access
 # control is Cloudflare Access in front of the tunnel (and loopback-only
 # publishing locally). Any args (CMD or CLI) are passed through.
 exec /usr/bin/entrypoint.sh --bind-addr 0.0.0.0:8080 --auth none "$@"

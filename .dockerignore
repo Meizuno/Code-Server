@@ -5,5 +5,5 @@
 .dockerignore
 .env
 .env.*
-docker-compose*.yml
 README.md
+compose*.yaml

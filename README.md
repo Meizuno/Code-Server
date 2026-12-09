@@ -7,7 +7,7 @@
 
 VS Code in the browser ([code-server](https://github.com/coder/code-server)) with an inner **rootless** Docker daemon, so you can build images and run devcontainers inside it without touching the host Docker or the production stack on the same VPS.
 
-One image, built by GitHub Actions, pushed to GHCR (`ghcr.io/meizuno/code-server`), and run with **one identical command** on the laptop and on the VPS — no host runtime to install.
+One multi-arch image (`linux/amd64` + `linux/arm64`), built by GitHub Actions and pushed to GHCR (`ghcr.io/meizuno/code-server`). Two compose files, one per processor, independent of each other: `compose.amd64.yaml` for the VPS (x86_64) and `compose.arm64.yaml` for an Apple Silicon laptop ([below](#running-on-apple-silicon--arm64-laptop)) — no host runtime to install either way.
 
 ## How it works
 
@@ -29,21 +29,118 @@ One image, built by GitHub Actions, pushed to GHCR (`ghcr.io/meizuno/code-server
 
 **If hard host-level isolation from the production stack is the priority**, this is not the strongest option — use [Sysbox](https://github.com/nestybox/sysbox) (unprivileged outer container, host-installed runtime) or a separate VM instead. This repo deliberately trades that for zero host prerequisites and identical local/server behavior.
 
-`docker-compose.yml` also contains a commented-out reduced-privilege alternative (`security_opt: seccomp/apparmor/systempaths=unconfined` + `cap_add: SYS_ADMIN` + `/dev/fuse`) for hosts that allow unprivileged user-namespace nesting. It is **fragile and host-dependent** — if you switch to it, re-run all acceptance checks.
+A reduced-privilege alternative exists for hosts that allow unprivileged user-namespace nesting: replace `privileged: true` with the block below. It is **fragile and host-dependent** (it breaks on kernels and distros that restrict unprivileged user namespaces) — if you switch to it, re-run all acceptance checks.
 
-## Run — same command everywhere
-
-```bash
-docker compose up -d --build
+```yaml
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+    cap_add:
+      - SYS_ADMIN
+    devices:
+      - /dev/fuse   # fuse-overlayfs needs it (privileged mode exposes it implicitly)
 ```
 
-That's it — identical on the laptop and the VPS. To use the prebuilt GHCR image instead of building locally:
+## Run on the VPS
 
 ```bash
-docker compose pull && docker compose up -d
+docker compose -f compose.amd64.yaml up -d --build
 ```
+
+`compose.amd64.yaml` is the VPS file (`linux/amd64`): it joins the production stack's `meizuno_tunnel` network — bring that stack up first, or this fails with "network meizuno_tunnel declared as external, but could not be found" — and binds the volume to the loop-mounted `/srv/coder-home` (the [disk ceiling](#disk-ceiling-25-gb-enforced)). On a laptop use `compose.arm64.yaml` instead, see [Running on Apple Silicon](#running-on-apple-silicon--arm64-laptop). To use the prebuilt GHCR image instead of building on the server:
+
+```bash
+docker compose -f compose.amd64.yaml pull && docker compose -f compose.amd64.yaml up -d
+```
+
+**Moving the VPS over from `docker-compose.yml`** (the file's old name). Compose
+finds `docker-compose.yml` on its own but not `compose.amd64.yaml`, so every
+command now names the file with `-f`. In the deploy directory, with the same
+directory name (the project name, and so the container and volume, come from it):
+
+```bash
+cd ~/servers/code-server
+curl -fsSLO https://raw.githubusercontent.com/Meizuno/Code-Server/main/compose.amd64.yaml
+rm docker-compose.yml               # or a bare `docker compose` keeps using it
+docker compose -f compose.amd64.yaml pull && docker compose -f compose.amd64.yaml up -d
+```
+
+The container is re-created on the same `/srv/coder-home` volume; nothing in
+`/home/coder` is lost.
 
 Open http://localhost:8080 — no login prompt (auth is disabled; see [Security posture](#security-posture--read-this-before-deploying)). To update on the server: `git pull`, then re-run the same command.
+
+## Running on Apple Silicon / arm64 (laptop)
+
+The same image runs natively on an M-series MacBook: the image is multi-arch, so
+`docker compose pull` fetches the arm64 variant and a local build produces one.
+`compose.arm64.yaml` is its own file, not an override: no cloudflared network, a
+plain named volume instead of the loop-mounted disk image, laptop-sized limits.
+
+**1. A Docker runtime.** macOS has no Linux kernel, so containers run in a small
+Linux VM. Install one of:
+
+- [OrbStack](https://orbstack.dev) (recommended): `brew install orbstack`, start it
+  once, then Settings → System → set memory to **10–12 GB** and CPU to **6–8**.
+- [Colima](https://github.com/abiosoft/colima): `brew install colima docker docker-compose`,
+  then `colima start --cpu 6 --memory 12 --disk 100`. (`--vm-type vz` uses
+  Apple's virtualization framework, usually the faster choice on Apple Silicon.)
+
+The VM's size is the real ceiling: the file's limits (6 CPUs / 10 GB) apply
+*inside* the VM, so keep them at or below what you gave it.
+
+**2. Run it** from a clone of this repo:
+
+```bash
+# prebuilt image from GHCR (arm64 variant is picked automatically)
+docker compose -f compose.arm64.yaml pull
+docker compose -f compose.arm64.yaml up -d
+
+# or build locally — a native arm64 build, no emulation
+docker compose -f compose.arm64.yaml up -d --build
+```
+
+**3. Open http://localhost:8080.** Tip: in Chrome, install it as an app (the install
+icon in the address bar, or ⋮ → Cast, save and share → *Install*). In its own window, Cmd+W, Cmd+N and Cmd+T
+go to the editor instead of closing or opening browser tabs.
+
+**Your code lives in the Docker volume, not in the Mac's file system.** Finder,
+Spotlight and Time Machine do not see it, and resetting OrbStack or deleting the
+Colima VM deletes it. Back up by pushing to git, or export the whole volume —
+code, VS Code settings and extensions, and the inner image store:
+
+```bash
+docker compose -f compose.arm64.yaml stop   # a consistent copy
+docker run --rm -v code-server_coder-home:/home/coder:ro -v "$PWD":/backup alpine \
+  tar czf /backup/coder-home.tgz -C /home/coder .
+docker compose -f compose.arm64.yaml start
+
+# restore into a fresh volume
+docker run --rm -v code-server_coder-home:/home/coder -v "$PWD":/backup alpine \
+  sh -c 'tar xzf /backup/coder-home.tgz -C /home/coder && chown -R 1000:1000 /home/coder'
+```
+
+(The file sets the project name to `code-server`, so the volume is always
+`code-server_coder-home`, whatever the folder is called.)
+
+**There is no disk cap here.** The 25 GB ceiling is a VPS construct; on a laptop
+the volume grows into the VM's disk. The file sets `CODER_HOME_DISK_CHECK=off`
+so the entrypoint does not warn about the missing cap on every start. Prune the
+inner image store now and then (`docker system df` inside code-server).
+
+**Performance.** A devcontainer here runs four layers deep: the runtime's Linux VM
+→ the code-server container → the inner rootless `dockerd` (fuse-overlayfs
+storage, slirp4netns networking) → the devcontainer. Editing and running code are
+fine; image builds and `npm install`/`pnpm install` in a devcontainer are
+noticeably slower than Docker directly on the Mac, mostly from fuse-overlayfs and
+slirp4netns. Give the VM enough memory, and prune so the store does not balloon.
+
+**Privilege, on a Mac.** `privileged: true` stays — the inner rootless `dockerd`
+needs it — but it reaches only the Linux VM the runtime runs, not macOS. Other
+containers in the same runtime share that VM, so the [security
+posture](#security-posture--read-this-before-deploying) above still applies to
+them. The port stays on loopback, the whole of the access control with `--auth none`.
 
 ## Ingress: existing cloudflared tunnel
 
@@ -63,7 +160,7 @@ If `cloudflared` runs as a **container** — as it does in the Meizuno stack —
 `http://localhost:8080` is cloudflared's own loopback and never reaches the
 host's published port, so the hostname just fails. Point it at the container
 name instead and let the two share the `meizuno_tunnel` network (declared in
-this repo's `docker-compose.yml` and created by the production stack):
+this repo's `compose.amd64.yaml` and created by the production stack):
 
 ```yaml
   - hostname: code.<mydomain>
@@ -128,17 +225,17 @@ copy of the compose file — so fetch the script rather than assuming `git pull`
 works there:
 
 ```bash
-cd ~/servers/code-server            # wherever docker-compose.yml lives
-docker compose down
+cd ~/servers/code-server            # wherever compose.amd64.yaml lives
+docker compose -f compose.amd64.yaml down
 
 tmp=$(mktemp -d)
 git clone --depth 1 https://github.com/Meizuno/Code-Server.git "$tmp"
-cp "$tmp/docker-compose.yml" "$tmp/setup-coder-home.sh" .
+cp "$tmp/compose.amd64.yaml" "$tmp/setup-coder-home.sh" .
 chmod +x setup-coder-home.sh
 
 sudo ./setup-coder-home.sh          # 25G; SIZE=40G ./setup-coder-home.sh for more
 docker volume rm code-server_coder-home   # see below — the name is prefixed
-docker compose up -d
+docker compose -f compose.amd64.yaml up -d
 ```
 
 **The old volume's name carries the compose project prefix**, so it is
@@ -157,7 +254,7 @@ not optional: compose refuses to reuse a volume whose options changed, so
 Check the ceiling is live — this should report 25G, not the host disk:
 
 ```bash
-docker compose exec code-server df -h /home/coder
+docker compose -f compose.amd64.yaml exec code-server df -h /home/coder
 ```
 
 The failure mode is silent and worth knowing: if `/srv/coder-home` is not
@@ -184,14 +281,16 @@ installed one (it's overwritten on restart). Individual projects keep their own
 
 ## CI / image publishing
 
-`.github/workflows/build.yml` builds on every push to `main` and on `v*.*.*` tags, pushing to `ghcr.io/meizuno/code-server` with tags `latest`, `sha-<short-sha>`, and semver (`1.2.3`, `1.2`) on releases. Auth uses the built-in `GITHUB_TOKEN`; the buildx GHA cache keeps rebuilds fast.
+`.github/workflows/build.yml` builds one multi-arch image — `linux/amd64` for the VPS and `linux/arm64` for Apple Silicon, the latter under QEMU on the amd64 runner — on every push to `main` and on `v*.*.*` tags, pushing it to `ghcr.io/meizuno/code-server` with tags `latest`, `sha-<short-sha>`, and semver (`1.2.3`, `1.2`) on releases. Pull requests build both platforms without pushing, so an arm64 breakage shows up before merge. Auth uses the built-in `GITHUB_TOKEN`; the buildx GHA cache covers both platforms and keeps rebuilds fast.
+
+The code-server version is pinned in the `Dockerfile` (`FROM codercom/code-server:<version>`) and does not move on its own: rebuilding gives the same version. Bump it there deliberately and read the [changelog](https://github.com/coder/code-server/blob/main/CHANGELOG.md) for the range.
 
 ## Acceptance checks
 
-Same commands locally and on the server. Start with:
+On the VPS, start with the command below; on a laptop, use `docker compose -f compose.arm64.yaml up --build` (and skip the disk-ceiling check — there is none).
 
 ```bash
-docker compose up --build
+docker compose -f compose.amd64.yaml up --build
 ```
 
 1. The container starts and logs "Inner rootless Docker daemon is ready."
