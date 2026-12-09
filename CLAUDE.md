@@ -13,19 +13,27 @@ conventions — read that when working in a project; this is the surroundings.
 
 ## Where you are
 
-- **code-server** served on `:8080`, reached at `https://code.<domain>` on the
-  VPS **behind Cloudflare Access** (the only auth — code-server runs `--auth
-  none`), or `http://localhost:8080` on a laptop (loopback only).
+- This box runs in one of two places — check which before assuming the other:
+  - **the VPS** (x86_64, the usual one): reached at `https://code.<domain>`
+    **behind Cloudflare Access** (the only auth — code-server runs `--auth none`),
+    next to the production stack;
+  - **a laptop** (Apple Silicon / arm64, under OrbStack or Colima, started with
+    `compose.arm64.yaml`): reached at `http://localhost:8080`, loopback only, with
+    no production stack anywhere near. `uname -m` says `aarch64` there.
+- code-server is served on `:8080` either way.
 - Runs as the unprivileged **`coder`** user (uid 1000), which has passwordless
   `sudo`.
 - Everything under **`/home/coder` persists** on the `coder-home` volume — your
   code, VS Code settings/extensions, and the inner Docker image store. Container
   re-creates don't lose it.
-- Resource ceiling: **3 CPUs / 6 GB RAM / 25 GB disk**. The disk cap is real:
-  `/home/coder` is a fixed-size ext4 image loop-mounted on the host, so filling
-  it gives you **ENOSPC**, not a full host. The production stack shares the same
-  physical disk — that is why the cap exists. When builds fail with "no space
-  left on device", prune (below) rather than assuming the host is out of room.
+- Resource ceiling on the **VPS: 3 CPUs / 6 GB RAM / 25 GB disk**. The disk cap
+  is real: `/home/coder` is a fixed-size ext4 image loop-mounted on the host, so
+  filling it gives you **ENOSPC**, not a full host. The production stack shares
+  the same physical disk — that is why the cap exists. When builds fail with "no
+  space left on device", prune (below) rather than assuming the host is out of room.
+- On a **laptop: 6 CPUs / 10 GB RAM**, within whatever the runtime's VM was given,
+  and **no disk cap** — the volume grows into the VM's disk. The code lives in that
+  Docker volume, not in the Mac's file system, so `git push` is the backup.
 
 ## Docker works here — but it's the INNER rootless daemon
 
@@ -37,14 +45,15 @@ conventions — read that when working in a project; this is the surroundings.
   images/networks/containers and **cannot see or touch the host Docker or the
   production stack** — no host socket is mounted, `docker ps` shows only inner
   containers, and containers you start here are not on any prod network.
-- **The OUTER container is a different matter.** It joins `meizuno_tunnel` so
+- **The OUTER container is a different matter.** On the VPS it joins `meizuno_tunnel` so
   that cloudflared (itself a container, so it cannot use the host's loopback)
   can reach code-server by name. Whatever networks the outer container is on
   are reachable from a shell in here — Cloudflare Access gates the edge, never
   container-to-container traffic. So do not attach this box to
   `meizuno_edge`: that reaches Traefik, every app, and a Grafana running with
   anonymous admin, straight past Access. Prod Postgres and Redis stay out of
-  reach either way — they are on `internal`.
+  reach either way — they are on `internal`. On a laptop the outer container is
+  on its own bridge only; there is no tunnel and no production network.
 - Inner images persist (`~/.local/share/docker` on the volume). Prune when disk
   grows: `docker image prune -f` (occasionally `docker system prune`).
 - Rootless caveat: things needing host devices, `--privileged`, or host
@@ -103,9 +112,16 @@ apps ship `/git-commit`, `/git-sync`, `/verify` skills. **Read the project's
 
 ## Managing this environment itself (the Code-Server repo)
 
-- One command, identical on laptop and VPS: `docker compose up -d --build` (or
-  `docker compose pull && docker compose up -d` for the prebuilt GHCR image).
-- Image: `ghcr.io/meizuno/code-server` (CI builds on push to `main` / `v*` tags).
+- **VPS:** `docker compose -f compose.amd64.yaml up -d --build` (or `docker compose -f
+  compose.amd64.yaml pull && docker compose -f compose.amd64.yaml up -d` for the prebuilt GHCR
+  image). `compose.amd64.yaml` is the VPS file (`linux/amd64`).
+- **Laptop (arm64):** the same commands with `-f compose.arm64.yaml` — its own
+  file, not an override: no tunnel network, a plain volume instead of the
+  `/srv/coder-home` bind, and the disk-cap warning off (`CODER_HOME_DISK_CHECK=off`,
+  set only there). The two files are independent; change each on its own.
+- Image: `ghcr.io/meizuno/code-server`, multi-arch (`linux/amd64` + `linux/arm64`);
+  CI builds on push to `main` / `v*` tags and builds without pushing on PRs. The
+  code-server version is pinned in the `Dockerfile` and only changes when bumped there.
 - **Security posture:** the OUTER container is `privileged: true` (required to
   run `dockerd` without a host runtime) — it is **not** a hard host boundary;
   rootless-inner is defense-in-depth. Cloudflare Access + loopback publishing are

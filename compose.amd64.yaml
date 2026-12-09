@@ -1,0 +1,39 @@
+# VPS (x86_64). Apple Silicon: compose.arm64.yaml. Details in the README.
+# docker compose -f compose.amd64.yaml up -d
+services:
+  code-server:
+    image: ghcr.io/meizuno/code-server:latest
+    build: .
+    platform: linux/amd64
+    container_name: code-server
+    # Needed for the inner rootless dockerd (README, "Security posture").
+    privileged: true
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - default
+      # cloudflared only; never meizuno_edge (README, "Security posture").
+      - tunnel
+    volumes:
+      - coder-home:/home/coder
+    deploy:
+      resources:
+        limits:
+          cpus: "3"
+          memory: 6g
+    restart: unless-stopped
+
+networks:
+  # Created by the production stack (Infrastructure repo).
+  tunnel:
+    name: meizuno_tunnel
+    external: true
+
+volumes:
+  # 25 GB disk ceiling: an ext4 image loop-mounted at /srv/coder-home, made by setup-coder-home.sh.
+  coder-home:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /srv/coder-home

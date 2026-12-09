@@ -5,7 +5,7 @@
 # runs as the unprivileged `coder` user via rootlesskit.
 #
 # HONEST caveat: the OUTER container still needs to be privileged (see
-# docker-compose.yml). Rootless-inner is defense-in-depth only: a breakout
+# compose.amd64.yaml / compose.arm64.yaml). Rootless-inner is defense-in-depth only: a breakout
 # from the inner daemon lands as an unprivileged user, not root.
 #
 # Keep this image lean: language toolchains (Python, Rust, Elixir, ...)

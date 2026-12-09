@@ -1,0 +1,29 @@
+# Apple Silicon laptop (OrbStack or Colima). VPS: compose.amd64.yaml. Details in the README.
+# docker compose -f compose.arm64.yaml up -d
+name: code-server
+
+services:
+  code-server:
+    image: ghcr.io/meizuno/code-server:latest
+    build: .
+    platform: linux/arm64
+    container_name: code-server
+    # Needed for the inner rootless dockerd; on a Mac it reaches only the runtime's Linux VM.
+    privileged: true
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      # No disk cap on a laptop, so no warning about it.
+      CODER_HOME_DISK_CHECK: "off"
+    volumes:
+      - coder-home:/home/coder
+    deploy:
+      resources:
+        limits:
+          # Keep within the runtime VM's CPUs and memory.
+          cpus: "6"
+          memory: 10g
+    restart: unless-stopped
+
+volumes:
+  coder-home:

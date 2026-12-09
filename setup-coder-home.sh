@@ -3,12 +3,12 @@
 #
 # Docker's local volume driver cannot limit a volume's size on ext4, so the
 # limit is the filesystem under it: a fixed-size ext4 image, loop-mounted, that
-# the `coder-home` volume binds to (see docker-compose.yml). The sandbox then
+# the `coder-home` volume binds to (see compose.amd64.yaml). The sandbox then
 # gets ENOSPC at the ceiling instead of filling the host disk that production
 # shares.
 #
 # Run as root ON THE HOST, with code-server STOPPED:
-#   docker compose down
+#   docker compose -f compose.amd64.yaml down
 #   sudo ./setup-coder-home.sh            # 25G default
 #   sudo SIZE=40G ./setup-coder-home.sh
 #
@@ -29,7 +29,7 @@ OLD_VOLUME="${OLD_VOLUME:-$(docker volume ls --format '{{.Name}}' 2>/dev/null \
 
 # Migrating while the container writes would lose whatever it writes next.
 if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx code-server; then
-  echo "✗ code-server is running — stop it first: docker compose down" >&2
+  echo "✗ code-server is running — stop it first: docker compose -f compose.amd64.yaml down" >&2
   exit 1
 fi
 
@@ -95,8 +95,8 @@ Two steps left, in this order:
        docker volume rm ${OLD_VOLUME:-<none found>}
 
   2. Start the sandbox against the capped filesystem:
-       docker compose up -d
+       docker compose -f compose.amd64.yaml up -d
 
 Verify inside, where the ceiling should now read $SIZE rather than the host disk:
-       docker compose exec code-server df -h /home/coder
+       docker compose -f compose.amd64.yaml exec code-server df -h /home/coder
 EOF
