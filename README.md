@@ -79,13 +79,16 @@ The same image runs natively on an M-series MacBook: the image is multi-arch, so
 plain named volume instead of the loop-mounted disk image, laptop-sized limits.
 
 **1. A Docker runtime.** macOS has no Linux kernel, so containers run in a small
-Linux VM. Install one of:
+Linux VM. Install [Colima](https://github.com/abiosoft/colima) and give it 6–8 CPUs
+and 10–12 GB:
 
-- [OrbStack](https://orbstack.dev) (recommended): `brew install orbstack`, start it
-  once, then Settings → System → set memory to **10–12 GB** and CPU to **6–8**.
-- [Colima](https://github.com/abiosoft/colima): `brew install colima docker docker-compose`,
-  then `colima start --cpu 6 --memory 12 --disk 100`. (`--vm-type vz` uses
-  Apple's virtualization framework, usually the faster choice on Apple Silicon.)
+```bash
+brew install colima docker docker-compose
+colima start --cpu 6 --memory 12 --disk 100
+```
+
+(`--vm-type vz` uses Apple's virtualization framework, usually the faster choice on
+Apple Silicon.)
 
 The VM's size is the real ceiling: the file's limits (6 CPUs / 10 GB) apply
 *inside* the VM, so keep them at or below what you gave it.
@@ -106,8 +109,7 @@ icon in the address bar, or ⋮ → Cast, save and share → *Install*). In its 
 go to the editor instead of closing or opening browser tabs.
 
 **Your code lives in the Docker volume, not in the Mac's file system.** Finder,
-Spotlight and Time Machine do not see it, and resetting OrbStack or deleting the
-Colima VM deletes it. Back up by pushing to git, or export the whole volume —
+Spotlight and Time Machine do not see it, and deleting the Colima VM deletes it. Back up by pushing to git, or export the whole volume —
 code, VS Code settings and extensions, and the inner image store:
 
 ```bash
