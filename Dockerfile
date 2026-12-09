@@ -10,7 +10,7 @@
 #
 # Keep this image lean: language toolchains (Python, Rust, Elixir, ...)
 # belong in per-project devcontainers, not here.
-FROM codercom/code-server:4.101.2
+FROM codercom/code-server:4.149.1
 
 USER root
 
